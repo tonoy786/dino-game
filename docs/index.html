@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="A simple dino runner game by Reduyan Ahammed Tonoy">
+<title>Chrome Dino Runner</title>
+<style>
+html, body {
+    margin: 0;
+    height: 100%;
+    background: #f5f5f5;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+canvas {
+    display: block;
+    width: min(100vw, 200vh, 1200px);
+    width: min(100vw, 200dvh, 1200px);
+    aspect-ratio: 2 / 1;
+}
+#hint {
+    display: none;
+    margin: 24px 16px 0;
+    color: #6b6b6b;
+    font: 16px "Courier New", monospace;
+    text-align: center;
+}
+@media (orientation: portrait) and (pointer: coarse) {
+    #hint { display: block; }
+}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Chrome Dino Runner game"></canvas>
+<p id="hint">Turn your phone sideways for a bigger view.<br>Tap anywhere to jump.</p>
+<script>
+const WIDTH = 900;
+const HEIGHT = 450;
+const GROUND = 350;
+
+const JUMP_POWER = -780;
+const GRAVITY_UP = 2200;
+const GRAVITY_SHORT = 3500;
+const GRAVITY_DOWN = 2800;
+
+const START_SPEED = 450;
+const MAX_SPEED = 850;
+const CACTUS_GAP = 45;
+
+const MENU = 0;
+const PLAYING = 1;
+const GAME_OVER = 2;
+const ABOUT = 3;
+
+const WHITE = "#ffffff";
+const DARKGRAY = "#505050";
+const GRAY = "#757575";
+const GREEN = "#00e430";
+const DARKGREEN = "#00752c";
+const RED = "#e62937";
+const MAROON = "#be2137";
+const ORANGE = "#ffa100";
+const CLOUD = "#e2e7ed";
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const touchScreen = matchMedia("(pointer: coarse)").matches;
+
+let state = MENU;
+let score = 0;
+let highScore = 0;
+let scoreTimer = 0;
+let speed = START_SPEED;
+let gameOverTimer = 0;
+
+const dino = { x: 80, y: 290, width: 45, height: 60 };
+let velocityY = 0;
+let jumping = false;
+let jumpHeld = false;
+let legTimer = 0;
+let legFrame = 0;
+
+const cactus = { x: 1000, y: 295, width: 25, height: 55 };
+let cactusCount = 1;
+
+const bird = { x: 1200, y: 250, width: 50, height: 25 };
+let birdActive = false;
+let birdTimer = 0;
+let wingTimer = 0;
+let wingFrame = 0;
+
+const clouds = [
+    { x: 80, y: 70 },
+    { x: 330, y: 40 },
+    { x: 600, y: 95 },
+    { x: 860, y: 55 }
+];
+
+const startButton = { x: 350, y: 180, width: 200, height: 50 };
+const aboutButton = { x: 350, y: 245, width: 200, height: 50 };
+const backButton = { x: 350, y: 385, width: 200, height: 45 };
+const restartButton = { x: 350, y: 240, width: 200, height: 50 };
+const menuButton = { x: 350, y: 305, width: 200, height: 50 };
+
+function loadHighScore() {
+    try {
+        highScore = Number(localStorage.getItem("dinoHighScore")) || 0;
+    } catch (error) {
+        highScore = 0;
+    }
+}
+
+function saveHighScore() {
+    try {
+        localStorage.setItem("dinoHighScore", highScore);
+    } catch (error) {
+        return;
+    }
+}
+
+function randomValue(min, max) {
+    return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+function hit(a, b) {
+    return a.x < b.x + b.width && a.x + a.width > b.x &&
+           a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+function inside(point, button) {
+    return point.x >= button.x && point.x < button.x + button.width &&
+           point.y >= button.y && point.y < button.y + button.height;
+}
+
+function resetGame() {
+    score = 0;
+    scoreTimer = 0;
+    speed = START_SPEED;
+
+    dino.y = GROUND - dino.height;
+    velocityY = 0;
+    jumping = false;
+    jumpHeld = false;
+
+    cactus.x = 1000;
+    cactusCount = 1;
+
+    birdActive = false;
+    birdTimer = 0;
+
+    state = PLAYING;
+}
+
+function jump() {
+    jumpHeld = true;
+
+    if (!jumping) {
+        velocityY = JUMP_POWER;
+        jumping = true;
+    }
+}
+
+function updateDino(dt) {
+    let gravity = GRAVITY_DOWN;
+
+    if (velocityY < 0) {
+        gravity = jumpHeld ? GRAVITY_UP : GRAVITY_SHORT;
+    }
+
+    dino.y += velocityY * dt;
+    velocityY += gravity * dt;
+
+    if (dino.y + dino.height >= GROUND) {
+        dino.y = GROUND - dino.height;
+        velocityY = 0;
+        jumping = false;
+    }
+
+    legTimer += dt;
+
+    if (legTimer >= 0.1) {
+        legFrame = 1 - legFrame;
+        legTimer = 0;
+    }
+}
+
+function updateCactus(dt) {
+    cactus.x -= speed * dt;
+
+    const lastX = cactus.x + (cactusCount - 1) * CACTUS_GAP;
+
+    if (lastX + cactus.width + 10 < 0) {
+        cactus.x = WIDTH + randomValue(250, 450);
+        cactusCount = randomValue(1, 3);
+    }
+}
+
+function updateBird(dt) {
+    birdTimer += dt;
+
+    if (score >= 100 && !birdActive && birdTimer >= 3 && cactus.x > 150 && cactus.x < 300) {
+        bird.x = WIDTH + 100;
+        bird.y = randomValue(230, 275);
+        birdActive = true;
+        birdTimer = 0;
+    }
+
+    if (birdActive) {
+        bird.x -= (speed + 50) * dt;
+
+        if (bird.x + bird.width < 0) {
+            birdActive = false;
+        }
+    }
+
+    wingTimer += dt;
+
+    if (wingTimer >= 0.2) {
+        wingFrame = 1 - wingFrame;
+        wingTimer = 0;
+    }
+}
+
+function updateClouds(dt) {
+    const cloudSpeed = state === PLAYING ? speed * 0.1 : 15;
+
+    for (const cloud of clouds) {
+        cloud.x -= cloudSpeed * dt;
+
+        if (cloud.x < -100) {
+            cloud.x = WIDTH + randomValue(20, 150);
+            cloud.y = randomValue(35, 120);
+        }
+    }
+}
+
+function updateScore(dt) {
+    scoreTimer += dt;
+
+    if (scoreTimer >= 0.1) {
+        score++;
+        scoreTimer -= 0.1;
+    }
+
+    highScore = Math.max(highScore, score);
+    speed = Math.min(START_SPEED + score * 2, MAX_SPEED);
+}
+
+function checkHit() {
+    let dead = birdActive && hit(dino, bird);
+
+    for (let i = 0; i < cactusCount; i++) {
+        if (hit(dino, { ...cactus, x: cactus.x + i * CACTUS_GAP })) {
+            dead = true;
+        }
+    }
+
+    if (dead) {
+        state = GAME_OVER;
+        gameOverTimer = 0;
+        saveHighScore();
+    }
+}
+
+function updateGame(dt) {
+    updateClouds(dt);
+
+    if (state === PLAYING) {
+        updateDino(dt);
+        updateCactus(dt);
+        updateBird(dt);
+        updateScore(dt);
+        checkHit();
+    } else if (state === GAME_OVER) {
+        gameOverTimer += dt;
+    }
+}
+
+function rect(x, y, width, height, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, width, height);
+}
+
+function circle(x, y, radius, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function triangle(x1, y1, x2, y2, x3, y3, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineTo(x3, y3);
+    ctx.fill();
+}
+
+function text(message, x, y, size, color, align = "center") {
+    ctx.fillStyle = color;
+    ctx.font = `bold ${size}px "Courier New", monospace`;
+    ctx.textAlign = align;
+    ctx.textBaseline = "top";
+    ctx.fillText(message, x, y);
+}
+
+function button(area, label, color) {
+    rect(area.x, area.y, area.width, area.height, color);
+    text(label, WIDTH / 2, area.y + area.height / 2 - 10, 22, WHITE);
+}
+
+function pad(number) {
+    return String(number).padStart(4, "0");
+}
+
+function drawClouds() {
+    for (const cloud of clouds) {
+        circle(cloud.x + 20, cloud.y + 18, 14, CLOUD);
+        circle(cloud.x + 40, cloud.y + 10, 20, CLOUD);
+        circle(cloud.x + 62, cloud.y + 17, 15, CLOUD);
+        rect(cloud.x + 20, cloud.y + 18, 42, 14, CLOUD);
+    }
+}
+
+function drawDino() {
+    let leftLeg = legFrame === 1 ? 5 : 12;
+    let rightLeg = legFrame === 1 ? 12 : 5;
+
+    if (jumping) {
+        leftLeg = 7;
+        rightLeg = 7;
+    }
+
+    rect(dino.x, dino.y + 15, 38, 35, DARKGRAY);
+    rect(dino.x + 25, dino.y, 30, 25, DARKGRAY);
+    circle(dino.x + 46, dino.y + 7, 3, WHITE);
+    rect(dino.x + 5, dino.y + 48, 10, leftLeg, DARKGRAY);
+    rect(dino.x + 25, dino.y + 48, 10, rightLeg, DARKGRAY);
+}
+
+function drawCactus() {
+    for (let i = 0; i < cactusCount; i++) {
+        const x = cactus.x + i * CACTUS_GAP;
+
+        rect(x, cactus.y, 25, 55, GREEN);
+        rect(x - 10, cactus.y + 15, 10, 8, GREEN);
+        rect(x + 25, cactus.y + 30, 10, 8, GREEN);
+    }
+}
+
+function drawBird() {
+    const x = bird.x;
+    const y = bird.y;
+
+    ctx.fillStyle = DARKGRAY;
+    ctx.beginPath();
+    ctx.ellipse(x + 25, y + 15, 22, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    circle(x + 8, y + 10, 7, DARKGRAY);
+    triangle(x + 2, y + 8, x - 10, y + 12, x + 2, y + 15, ORANGE);
+
+    if (wingFrame === 0) {
+        triangle(x + 45, y - 5, x + 20, y + 12, x + 30, y + 12, DARKGRAY);
+    } else {
+        triangle(x + 20, y + 15, x + 45, y + 35, x + 30, y + 15, DARKGRAY);
+    }
+}
+
+function drawMenu() {
+    text("CHROME DINO RUNNER", WIDTH / 2, 80, 44, DARKGRAY);
+    text("ENDLESS RUNNER GAME", WIDTH / 2, 135, 20, GRAY);
+    button(startButton, "START GAME", DARKGRAY);
+    button(aboutButton, "ABOUT", GRAY);
+    text("HIGH SCORE: " + pad(highScore), WIDTH / 2, 368, 22, DARKGREEN);
+    text(touchScreen ? "Tap START GAME to play" : "ENTER = Start    A = About", WIDTH / 2, 408, 18, GRAY);
+}
+
+function drawAbout() {
+    text("ABOUT", WIDTH / 2, 25, 40, DARKGRAY);
+    text("Chrome Dino Runner is an endless runner game.", WIDTH / 2, 85, 20, DARKGRAY);
+    text("Jump over the cactuses and stay away from the birds.", WIDTH / 2, 112, 20, DARKGRAY);
+    text("The game gets faster as your score goes up!", WIDTH / 2, 139, 20, DARKGRAY);
+    text("HOW TO PLAY", WIDTH / 2, 182, 22, DARKGREEN);
+    text("SPACE or TAP = Jump  (hold it to jump higher)", WIDTH / 2, 212, 18, GRAY);
+    text("R = Restart    M = Menu", WIDTH / 2, 236, 18, GRAY);
+    text("GAME BUILT BY", WIDTH / 2, 280, 18, GRAY);
+    text("Reduyan Ahammed Tonoy", WIDTH / 2, 303, 30, MAROON);
+    text("Also available in C with raylib", WIDTH / 2, 345, 18, GRAY);
+    button(backButton, "BACK", DARKGRAY);
+}
+
+function drawPlaying() {
+    drawDino();
+    drawCactus();
+
+    if (birdActive) {
+        drawBird();
+    }
+
+    text("SCORE: " + pad(score), 870, 25, 25, DARKGRAY, "right");
+    text("BEST: " + pad(highScore), 870, 55, 20, GRAY, "right");
+}
+
+function drawGameOver() {
+    text("GAME OVER", WIDTH / 2, 95, 48, RED);
+    text("YOUR SCORE: " + pad(score), WIDTH / 2, 160, 25, DARKGRAY);
+    text("HIGH SCORE: " + pad(highScore), WIDTH / 2, 197, 22, GRAY);
+    button(restartButton, "RESTART", DARKGRAY);
+    button(menuButton, "MAIN MENU", MAROON);
+
+    if (!touchScreen) {
+        text("Press R to Restart", WIDTH / 2, 385, 18, GRAY);
+    }
+}
+
+function drawGame() {
+    const scale = canvas.width / WIDTH;
+
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    rect(0, 0, WIDTH, HEIGHT, "#f5f5f5");
+    drawClouds();
+
+    if (state !== ABOUT) {
+        rect(0, GROUND, WIDTH, 1, DARKGRAY);
+    }
+
+    if (state === MENU) drawMenu();
+    if (state === ABOUT) drawAbout();
+    if (state === PLAYING) drawPlaying();
+    if (state === GAME_OVER) drawGameOver();
+}
+
+function resizeCanvas() {
+    const box = canvas.getBoundingClientRect();
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+
+    canvas.width = Math.round(box.width * ratio);
+    canvas.height = Math.round(box.width * ratio / 2);
+}
+
+window.addEventListener("resize", resizeCanvas);
+
+window.addEventListener("keydown", (event) => {
+    if (["Space", "ArrowUp", "ArrowDown"].includes(event.code)) {
+        event.preventDefault();
+    }
+
+    if (event.repeat) return;
+
+    if (state === MENU) {
+        if (event.code === "Enter") resetGame();
+        if (event.code === "KeyA") state = ABOUT;
+    } else if (state === ABOUT) {
+        if (event.code === "KeyB") state = MENU;
+    } else if (state === PLAYING) {
+        if (event.code === "Space" || event.code === "ArrowUp") jump();
+    } else if (state === GAME_OVER) {
+        if (event.code === "KeyR") resetGame();
+        if (event.code === "KeyM") state = MENU;
+    }
+});
+
+window.addEventListener("keyup", (event) => {
+    if (event.code === "Space" || event.code === "ArrowUp") jumpHeld = false;
+});
+
+window.addEventListener("pointerdown", (event) => {
+    const box = canvas.getBoundingClientRect();
+    const point = {
+        x: (event.clientX - box.left) * WIDTH / box.width,
+        y: (event.clientY - box.top) * HEIGHT / box.height
+    };
+
+    if (state === MENU) {
+        if (inside(point, startButton)) resetGame();
+        else if (inside(point, aboutButton)) state = ABOUT;
+    } else if (state === ABOUT) {
+        if (inside(point, backButton)) state = MENU;
+    } else if (state === PLAYING) {
+        jump();
+    } else if (state === GAME_OVER && gameOverTimer > 0.4) {
+        if (inside(point, restartButton)) resetGame();
+        else if (inside(point, menuButton)) state = MENU;
+    }
+});
+
+window.addEventListener("pointerup", () => { jumpHeld = false; });
+window.addEventListener("pointercancel", () => { jumpHeld = false; });
+window.addEventListener("blur", () => { jumpHeld = false; });
+window.addEventListener("contextmenu", (event) => event.preventDefault());
+
+let lastTime = performance.now();
+
+function gameLoop(time) {
+    const dt = Math.min(Math.max((time - lastTime) / 1000, 0), 0.05);
+    lastTime = time;
+
+    updateGame(dt);
+    drawGame();
+    requestAnimationFrame(gameLoop);
+}
+
+loadHighScore();
+resizeCanvas();
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
